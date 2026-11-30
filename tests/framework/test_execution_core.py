@@ -878,6 +878,25 @@ def test_monitor_open_position_exits_and_stops_when_all_legs_flat(monkeypatch):
     assert len(state.saved_vt_trades) == 1
 
 
+def test_a_second_exit_on_the_same_candle_is_not_booked_once_the_first_closed_the_leg(monkeypatch):
+    """ A stop-loss and a trailing stop can both be hit on one candle: the first closes the position, and the second must not become an
+    exit order for no quantity (strat_crb stops at "nothing left"). """
+    state = FakeState()
+    _patch_order_sinks(monkeypatch, state)
+    ctx = _base_ctx(state, mode="vt")
+    leg = _entered_leg("PE")
+    ctx["legs"] = {"PE": leg}
+    ctx["exit_rules"]["triggers"] = [{"condition": "stoploss_hit", "exit_type": "SL"}, {"condition": "trailing_stoploss_hit", "exit_type": "TSL"}]
+    state.orders = [_entry_order_for(leg)]
+    ctx["orders_list"] = list(state.orders)
+    exit_candle = _candle(60)                                   # through the stop-loss (70) and the trailing stop (70) at once
+    ctx["tick_source"] = iter([(datetime.datetime(2026, 1, 1, 9, 21), {"spot": [exit_candle]})])
+    state.recent_candles[_dk("SYM_PE")] = exit_candle
+    ec.monitor_open_position(ctx)
+    exits = [order for order in state.orders if order["trade_action"] == "EXIT"]
+    assert [(order["exit_type"], order["quantity"]) for order in exits] == [("SL", 10)] and leg["quantity_left"] == 0
+
+
 def test_monitor_open_position_sequences_multi_leg_exits_buy_before_sell(monkeypatch):
     """ A 4-leg short-premium position (2 SHORT legs, 2 LONG wings) all
     exiting on the same candle (e.g. MARKETEXIT square-off) must place the

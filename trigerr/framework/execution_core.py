@@ -865,6 +865,8 @@ def monitor_open_position(ctx):
                     exit_orders = [eo for eo in exit_orders if eo["leg"]["quantity_left"] > 0]
                     for exit_order in sequence(exit_orders):
                         leg = exit_order["leg"]
+                        if leg["quantity_left"] <= 0:
+                            continue        # an earlier exit of this candle closed the leg: a second would be an order for nothing
                         place_exit_order_for_leg(ctx, leg, exit_order["exit_type"], leg.get("candle", ctx.get("spot_candle")))
                 finally:
                     release_exit_mutex(ctx["state_cursor"], ctx["request_id"], token)
