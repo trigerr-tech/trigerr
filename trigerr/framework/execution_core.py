@@ -503,6 +503,9 @@ def _exit_trigger_price(ctx, leg, exit_type, candle):
     return candle["close"]
 
 
+exit_trigger_price = _exit_trigger_price      # public name: a caller placing its own backtest exits prices them the way the core does
+
+
 def _split_leg_trades(ctx, orders_list):
     """ Splits orders by leg_key (read off the orders themselves, not
     ctx["legs"] — legs may already be cleared by the time this runs) and
