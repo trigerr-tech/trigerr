@@ -481,6 +481,34 @@ def test_place_exit_order_for_leg_does_not_convert_to_trade_until_all_legs_flat(
     assert len(state.saved_vt_trades) == 2
 
 
+def exit_with_rules(monkeypatch, rules, exit_type, left, entry=100):
+    """ One exit on a leg that entered `entry` lots and has `left` open; the quantity the exit order carried. """
+    state = FakeState()
+    _patch_order_sinks(monkeypatch, state)
+    ctx = _base_ctx(state, mode="vt")
+    ctx["exit_rules"] = {**ctx["exit_rules"], **rules}
+    leg = _entered_leg("CE", quantity=entry)
+    leg["quantity_left"] = left
+    ctx["legs"] = {"CE": leg}
+    ec.place_exit_order_for_leg(ctx, leg, exit_type, _candle(101))
+    return state.orders[-1]["quantity"], leg["quantity_left"]
+
+
+def test_an_entry_basis_takes_each_targets_share_of_the_entry_quantity_and_the_last_exit_the_rest(monkeypatch):
+    rules = {"quantity_basis": "entry", "last_exit": "T3", "target_split": {"T1": 0.5, "T2": 0.25, "T3": 0.25}}
+    assert exit_with_rules(monkeypatch, rules, "T1", left=100) == (50, 50)
+    assert exit_with_rules(monkeypatch, rules, "T2", left=50) == (25, 25)          # a quarter of what was bought, not of the 50 left
+    assert exit_with_rules(monkeypatch, rules, "T3", left=25) == (25, 0)
+    assert exit_with_rules(monkeypatch, rules, "T3", left=30) == (30, 0)           # the last exit closes whatever is open
+    assert exit_with_rules(monkeypatch, rules, "T2", left=10) == (10, 0)           # never more than is open
+    assert exit_with_rules(monkeypatch, rules, "TSL", left=40) == (40, 0)          # a stop closes everything left
+
+
+def test_without_an_entry_basis_the_share_is_still_taken_of_what_is_left(monkeypatch):
+    rules = {"target_split": {"T1": 0.5, "T2": 0.25, "T3": 0.25}}
+    assert exit_with_rules(monkeypatch, rules, "T2", left=50) == (12, 38)
+
+
 def test_place_exit_order_for_leg_uses_this_legs_own_order_params(monkeypatch):
     """ Defect #2: exiting one leg must not read another leg's params off a
     shared ctx slot. """

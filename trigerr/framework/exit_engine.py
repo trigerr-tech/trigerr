@@ -4,7 +4,7 @@ design; legacy single-leg exit_policy strings ("T1", "T1|TSL", ...) compile to
 equivalent trigger tables so migrated strategies behave identically.
 
 A trigger is a plain dict: {"condition": <name>, "exit_type": <level>,
-"legs": <key|list|"ALL">} plus whatever params that condition needs. Unlike
+"legs": <key|list|"ALL">, optionally "side": "LONG"|"SHORT" to apply only to legs of that side} plus whatever params that condition needs. Unlike
 the first cut of this module, **every condition takes its parameters from the
 trigger dict, never from a hardcoded global ctx key** — this is what lets one
 strategy hold two spot-move rules at different thresholds, and what gives a
@@ -37,15 +37,34 @@ def _is_long(leg):
 # ---------------------------------------------------------------------------
 
 def check_stoploss_hit(leg, ctx, trigger):
-    """ Fixed stop-loss: close beyond sl_price against the position """
-    close = leg["candle"]["close"]
-    return close <= leg["sl_price"] if _is_long(leg) else close >= leg["sl_price"]
+    """ Fixed stop-loss: close beyond sl_price against the position. A leg with no stop-loss ("" or None) is never hit. With
+    trigger["touch"] the stop is hit as soon as the candle's range reaches sl_price (low <= sl_price <= high), as a stop order
+    would be, instead of waiting for a close beyond it. """
+    stop = leg["sl_price"]
+    if stop in ("", None):
+        return False
+    candle = leg["candle"]
+    if trigger.get("touch"):
+        return candle["low"] <= stop <= candle["high"]
+    return candle["close"] <= stop if _is_long(leg) else candle["close"] >= stop
 
 
 def check_trailing_stoploss_hit(leg, ctx, trigger):
-    """ Trailing stop-loss: close beyond trailing_sl against the position """
+    """ Trailing stop-loss: close beyond trailing_sl against the position. A leg with no trailing stop yet ("" or None) is never
+    hit. A trail kept on another price than the leg's own (an underlying's ATR trail) hands the leg "trail_direction" ("LONG" when
+    the position gains as that price rises) and "trail_candle", that price's candle: the stop is then tested on its close, and with
+    no such candle it is not hit. """
+    stop = leg["trailing_sl"]
+    if stop in ("", None):
+        return False
+    direction = leg.get("trail_direction")
+    if direction is not None:
+        candle = leg.get("trail_candle")
+        if candle is None:
+            return False
+        return candle["close"] <= stop if direction == "LONG" else candle["close"] >= stop
     close = leg["candle"]["close"]
-    return close <= leg["trailing_sl"] if _is_long(leg) else close >= leg["trailing_sl"]
+    return close <= stop if _is_long(leg) else close >= stop
 
 
 def check_liquidation_stop_hit(leg, ctx, trigger):
@@ -76,13 +95,15 @@ def check_market_square_off_reached(leg, ctx, trigger):
 
 def check_stale_position_timeout(leg, ctx, trigger):
     """ Positional timeout: held >= timeout_threshold days and underwater
-    (sha_eod's STEXIT — long-only semantics kept exactly as legacy) """
+    (sha_eod's STEXIT — long-only semantics kept exactly as legacy). With
+    trigger["unit"] == "minutes" the threshold is in minutes (an intraday timeout). """
     entry_time = leg.get("entry_time")
     if entry_time is None:
         return False
-    elapsed_days = (leg["candle"]["timestamp"] - entry_time).total_seconds() / 86400
+    seconds_per_unit = 60 if trigger.get("unit") == "minutes" else 86400
+    elapsed = (leg["candle"]["timestamp"] - entry_time).total_seconds() / seconds_per_unit
     timeout_threshold = trigger.get("timeout_threshold", 15)
-    return elapsed_days >= timeout_threshold and leg["candle"]["close"] < leg["entry_price"]
+    return elapsed >= timeout_threshold and leg["candle"]["close"] < leg["entry_price"]
 
 
 def check_spot_moved_percent(leg, ctx, trigger):
@@ -182,6 +203,8 @@ def evaluate_exit_triggers(ctx, triggers):
         target = trigger.get("legs", "ALL")
         for leg_key, leg in ctx["legs"].items():
             if target != "ALL" and leg_key not in (target if isinstance(target, list) else [target]):
+                continue
+            if trigger.get("side") and leg["position_type"] != trigger["side"]:
                 continue
             if trigger["exit_type"] in decisions[leg_key]:
                 continue

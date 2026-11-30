@@ -568,6 +568,19 @@ def convert_leg_orders_to_trade(ctx, record_manual=False):
             raise ValueError(f"unknown mode {ctx['mode']!r}: refusing to record a trade")
 
 
+def exit_quantity_for_leg(exit_rules, leg, exit_type):
+    """ The quantity of one exit order on one leg. By default the exit's share of what is still open. With the rules' "quantity_basis"
+    "entry", each target takes its share of the ENTRY quantity (never more than is open), and the rules' "last_exit" closes whatever
+    is left. """
+    if exit_rules.get("quantity_basis") == "entry":
+        if exit_type == exit_rules["last_exit"]:
+            return leg["quantity_left"]
+        return min(calculate_exit_quantity(total_quantity=leg["quantity"], target_split=exit_rules["target_split"],
+                                           sl_split=exit_rules["sl_split"])[exit_type], leg["quantity_left"])
+    return calculate_exit_quantity(total_quantity=leg["quantity_left"], target_split=exit_rules["target_split"],
+                                   sl_split=exit_rules["sl_split"])[exit_type]
+
+
 def place_exit_order_for_leg(ctx, leg, exit_type, candle):
     """ Executes one exit level on one leg (vt order or lt market order),
     reading this leg's OWN order_params (defect #2) and only converting to a
@@ -580,9 +593,7 @@ def place_exit_order_for_leg(ctx, leg, exit_type, candle):
         return
 
     exit_transaction = "SELL" if leg["position_type"] == "LONG" else "BUY"
-    exit_quantity = calculate_exit_quantity(total_quantity=leg["quantity_left"],
-                                            target_split=exit_rules["target_split"],
-                                            sl_split=exit_rules["sl_split"])[exit_type]
+    exit_quantity = exit_quantity_for_leg(exit_rules, leg, exit_type)
 
     if ctx["mode"] == "vt":
         leg["quantity_left"] -= exit_quantity
@@ -758,6 +769,10 @@ def manual_exit_legs(ctx, prices, leg_keys=None):
 # A caller that sets ctx["read_leg_candle"] is honoured by _refresh_leg_candles; one that sets it on an SDK without this name is not,
 # so it checks for it first.
 SUPPORTS_LEG_CANDLE_READER = True
+
+# The exit table options strat_crb's rules use (a "touch" stop-loss, a trigger "side", a "unit" of minutes, "quantity_basis" "entry",
+# a trail kept on another price): an older SDK ignores them without a word, so a caller that relies on them checks for this first.
+SUPPORTS_CRB_EXIT_RULES = True
 
 
 def _refresh_leg_candles(ctx):

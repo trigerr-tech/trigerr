@@ -118,3 +118,56 @@ def test_validate_exit_requirements_satisfiable_catches_an_unguaranteed_key():
     finally:
         REQUIRES["market_square_off_reached"] = original["market_square_off_reached"]
     assert any("nonexistent_key" in e for e in errors)
+
+
+# ---------------------------------------------------------------------------
+# Opt-in rules a crb-shaped exit table uses: touch stop, no stop yet, a trail kept on another price, minute timeout, side filter
+# ---------------------------------------------------------------------------
+
+def test_a_stop_loss_is_hit_on_a_touch_only_when_the_trigger_says_touch():
+    leg = _long_leg(sl_price=95, candle={"close": 99, "low": 94, "high": 101})
+    assert EXIT_CONDITIONS["stoploss_hit"](leg, {}, {}) is False                      # close above the stop: not hit, as before
+    assert EXIT_CONDITIONS["stoploss_hit"](leg, {}, {"touch": True}) is True          # the low reached it
+    above = _long_leg(sl_price=95, candle={"close": 99, "low": 96, "high": 101})
+    assert EXIT_CONDITIONS["stoploss_hit"](above, {}, {"touch": True}) is False
+    short_leg = _long_leg(position_type="SHORT", sl_price=105, candle={"close": 101, "low": 99, "high": 106})
+    assert EXIT_CONDITIONS["stoploss_hit"](short_leg, {}, {"touch": True}) is True
+
+
+def test_a_leg_with_no_stop_loss_or_no_trailing_stop_yet_is_never_stopped():
+    for empty in ("", None):
+        leg = _long_leg(sl_price=empty, trailing_sl=empty, candle={"close": 1, "low": 0, "high": 2})
+        assert EXIT_CONDITIONS["stoploss_hit"](leg, {}, {}) is False
+        assert EXIT_CONDITIONS["stoploss_hit"](leg, {}, {"touch": True}) is False
+        assert EXIT_CONDITIONS["trailing_stoploss_hit"](leg, {}, {}) is False
+
+
+def test_a_trail_kept_on_another_price_is_tested_on_that_prices_close():
+    leg = _long_leg(trailing_sl=22400, candle={"close": 50, "low": 49, "high": 51},
+                    trail_direction="LONG", trail_candle={"close": 22390})
+    assert EXIT_CONDITIONS["trailing_stoploss_hit"](leg, {}, {}) is True                  # the index closed under the stop; the leg's own close is not looked at
+    leg["trail_candle"] = {"close": 22410}
+    assert EXIT_CONDITIONS["trailing_stoploss_hit"](leg, {}, {}) is False
+    leg["trail_candle"] = None
+    assert EXIT_CONDITIONS["trailing_stoploss_hit"](leg, {}, {}) is False                 # no candle for it: not hit
+    leg.update(trail_direction="SHORT", trail_candle={"close": 22410})
+    assert EXIT_CONDITIONS["trailing_stoploss_hit"](leg, {}, {}) is True
+
+
+def test_the_timeout_counts_minutes_when_the_trigger_says_so():
+    entry = datetime.datetime(2026, 1, 1, 9, 20)
+    leg = _long_leg(entry_time=entry, entry_price=100, candle={"close": 99, "low": 98, "high": 100, "timestamp": entry + datetime.timedelta(minutes=60)})
+    assert EXIT_CONDITIONS["stale_position_timeout"](leg, {}, {"timeout_threshold": 60, "unit": "minutes"}) is True
+    assert EXIT_CONDITIONS["stale_position_timeout"](leg, {}, {"timeout_threshold": 61, "unit": "minutes"}) is False
+    assert EXIT_CONDITIONS["stale_position_timeout"](leg, {}, {"timeout_threshold": 60}) is False       # no unit: days, as before
+    leg["candle"]["close"] = 100
+    assert EXIT_CONDITIONS["stale_position_timeout"](leg, {}, {"timeout_threshold": 1, "unit": "minutes"}) is False     # not underwater
+
+
+def test_a_trigger_with_a_side_only_applies_to_legs_of_that_side():
+    ctx = {"legs": {"CE": _long_leg(candle={"close": 89, "low": 88, "high": 90}),
+                    "PE": _long_leg(position_type="SHORT", sl_price=110, candle={"close": 111, "low": 109, "high": 112})}}
+    both = {"condition": "stoploss_hit", "exit_type": "SL"}
+    assert evaluate_exit_triggers(ctx, [both]) == {"CE": ["SL"], "PE": ["SL"]}
+    assert evaluate_exit_triggers(ctx, [{**both, "side": "LONG"}]) == {"CE": ["SL"], "PE": []}
+    assert evaluate_exit_triggers(ctx, [{**both, "side": "SHORT"}]) == {"CE": [], "PE": ["SL"]}

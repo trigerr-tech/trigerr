@@ -18,6 +18,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   candle from `read_leg_candle(ctx, leg)` (or keeps the leg's last one when it answers nothing) instead of the leg's last
   1-minute candle. Nothing changes for a run that does not set it. `execution_core.SUPPORTS_LEG_CANDLE_READER` tells a caller the
   SDK has it.
+- Exit table options, all off unless a trigger or the rules ask for them, so every existing table behaves as before
+  (`execution_core.SUPPORTS_CRB_EXIT_RULES` tells a caller the SDK has them):
+  - `stoploss_hit` with `"touch": true` is hit as soon as the candle's range reaches the stop (low <= stop <= high), not on a close beyond it.
+  - `stoploss_hit` and `trailing_stoploss_hit` never fire for a leg with no stop yet (`""` or `None`); before, they raised.
+  - `trailing_stoploss_hit` tests a leg's `trail_candle` close against its `trail_direction` when the leg has them (a trail kept on
+    another price, such as an underlying's ATR trail); with `trail_direction` and no candle it does not fire.
+  - `stale_position_timeout` with `"unit": "minutes"` counts the threshold in minutes.
+  - Any trigger can carry `"side": "LONG"` or `"SHORT"` and then applies only to legs of that side.
+  - Exit rules with `"quantity_basis": "entry"` and a `"last_exit"`: each target takes its share of the ENTRY quantity (never more than
+    is open) and the last exit closes what is left. New `exit_quantity_for_leg(exit_rules, leg, exit_type)` is the one place that works
+    the quantity of an exit out.
 
 ---
 

@@ -16,7 +16,7 @@ def ctx_with(mode="vt", reader=None, previous=None):
 
 
 def test_the_sdk_says_it_has_the_reader():
-    assert ec.SUPPORTS_LEG_CANDLE_READER is True
+    assert ec.SUPPORTS_LEG_CANDLE_READER is True and ec.SUPPORTS_CRB_EXIT_RULES is True
 
 
 def test_a_reader_prices_the_leg_and_the_minute_read_is_not_used(monkeypatch):
