@@ -26,6 +26,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     another price, such as an underlying's ATR trail); with `trail_direction` and no candle it does not fire.
   - `stale_position_timeout` with `"unit": "minutes"` counts the threshold in minutes.
   - Any trigger can carry `"side": "LONG"` or `"SHORT"` and then applies only to legs of that side.
+  - `capital_with_leverage` sizing with `"round_places": N` rounds the quantity to N decimals before a whole-unit market (US, IN) cuts
+    it to whole units, as strat_crb does with 2: 830.996 becomes 831, not 830. Without it the quantity is cut as before.
   - Exit rules with `"quantity_basis": "entry"` and a `"last_exit"`: each target takes its share of the ENTRY quantity (never more than
     is open) and the last exit closes what is left. New `exit_quantity_for_leg(exit_rules, leg, exit_type)` is the one place that works
     the quantity of an exit out.

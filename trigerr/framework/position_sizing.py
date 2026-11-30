@@ -15,7 +15,9 @@ def _capital_with_leverage(ctx, leg, entry_price):
     float() here is the same coercion, applied at the point of use. """
     sizing = ctx["sizing"]
     leverage = float(sizing.get("leverage", 1))
-    return (ctx["investment"] * leverage) / (entry_price * leg["lot_size"])
+    quantity = (ctx["investment"] * leverage) / (entry_price * leg["lot_size"])
+    # "round_places": round to that many decimals before a whole-unit market cuts to whole units (strat_crb rounds to 2: 830.996 is 831).
+    return quantity if sizing.get("round_places") is None else round(quantity, int(sizing["round_places"]))
 
 
 def _fixed_quantity(ctx, leg, entry_price):
