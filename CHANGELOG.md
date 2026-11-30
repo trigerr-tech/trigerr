@@ -11,6 +11,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [0.7.10] - not yet released
+
+### Added
+- A framework run can price its legs its own way: when `ctx["read_leg_candle"]` is set, `monitor_open_position` takes each leg's
+  candle from `read_leg_candle(ctx, leg)` (or keeps the leg's last one when it answers nothing) instead of the leg's last
+  1-minute candle. Nothing changes for a run that does not set it. `execution_core.SUPPORTS_LEG_CANDLE_READER` tells a caller the
+  SDK has it.
+
+---
+
 ## [0.7.9] - 2026-11-17
 
 ### Fixed

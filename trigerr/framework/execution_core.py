@@ -755,15 +755,25 @@ def manual_exit_legs(ctx, prices, leg_keys=None):
     return {"exited": exited, "refused": refused}
 
 
+# A caller that sets ctx["read_leg_candle"] is honoured by _refresh_leg_candles; one that sets it on an SDK without this name is not,
+# so it checks for it first.
+SUPPORTS_LEG_CANDLE_READER = True
+
+
 def _refresh_leg_candles(ctx):
     clock_rows = ctx["feeds"].get(ctx["clock_feed"], [])
     clock_candle = clock_rows[-1] if clock_rows else None
     if clock_candle is not None:
         ctx["spot_candle"] = clock_candle
 
+    read_leg_candle = ctx.get("read_leg_candle")
     for leg in ctx["legs"].values():
         if ctx["mode"] == "bt":
             leg["candle"] = clock_candle
+        elif read_leg_candle:
+            # The caller prices a leg its own way (an exit candle of its own size): read_leg_candle(ctx, leg) is the leg's
+            # candle for the clock candle just set, or None, and the leg then keeps the candle it had.
+            leg["candle"] = read_leg_candle(ctx, leg) or leg.get("candle") or clock_candle
         else:
             # last_candle already parses its own timestamp, unlike the old
             # fetch_recent_candle raw Redis list read this replaces.
