@@ -924,8 +924,13 @@ def rebuild_legs_from_open_orders(ctx, open_orders):
             "order_params": {k: order[k] for k in ("underlying", "spot_price", "investment") if k in order},
         }
         # The exit orders of a leg taken up again carry the leg's levels and contract, as those of the run that entered it did; the three the
-        # entry order itself holds (underlying, spot price, investment) are the entry's own.
-        leg["order_params"] = {**build_leg_order_params(ctx, leg), **leg["order_params"]}
+        # entry order itself holds (underlying, spot price, investment) are the entry's own. The order service's ctx has no "symbol" or
+        # "investment", so they are read from the order when the ctx lacks them, and a value nobody has is left out (place_vt_order would
+        # write a None as the text "None").
+        entry_values = {"symbol": ctx.get("symbol", order.get("underlying")), "investment": ctx.get("investment", order.get("investment"))}
+        levels = {name: value for name, value in build_leg_order_params({**ctx, **entry_values}, leg).items()
+                  if value is not None or name not in ("underlying", "spot_price", "investment")}
+        leg["order_params"] = {**levels, **leg["order_params"]}
         ctx["legs"][leg_key] = leg
         if on_restart:
             on_restart(ctx, leg, order)

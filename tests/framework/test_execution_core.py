@@ -739,6 +739,36 @@ def test_a_rebuilt_leg_exits_with_the_same_contract_and_levels_in_its_order_para
     assert (params["underlying"], params["spot_price"], params["investment"]) == ("NIFTY 50", 23460.5, 100000)       # the entry order's own, not today's
 
 
+ORDER_SERVICE_OPEN_ORDER = {
+    "symbol": "NIFTY_23450_CE_2026-01-01", "trade_action": "ENTRY", "leg_key": "CE", "option_type": "CE", "strike_price": 23450,
+    "position_type": "LONG", "data_key": "UPSTOX:XNSE:NIFTY_23450_CE_2026-01-01", "venue": "XNSE", "group_id": "r1:2026-01-01:1", "quantity": 25,
+    "quantity_left": 25, "trigger_price": 50.0, "order_timestamp": "2026-01-01 09:20:00", "lot_size": 75, "t1_price": 55.0, "sl_price": 47.5,
+    "trailing_sl": 47.5}
+
+
+def rebuild_like_the_order_service(order):
+    """ The order service rebuilds a leg from a ctx of its own, which holds neither "symbol" nor "investment" (exit_position.py). """
+    from trigerr.orders.orders_utils import check_open_orders
+    ctx = _base_ctx(FakeState(), mode="vt")
+    for name in ("symbol", "investment"):
+        ctx.pop(name, None)
+    ec.rebuild_legs_from_open_orders(ctx, check_open_orders([order]))
+    return ctx["legs"]["CE"]["order_params"]
+
+
+def test_a_leg_rebuilt_in_a_ctx_without_symbol_or_investment_still_gets_its_levels():
+    params = rebuild_like_the_order_service({**ORDER_SERVICE_OPEN_ORDER, "underlying": "NIFTY 50", "spot_price": 23460.5})
+    assert (params["t1_price"], params["sl_price"], params["leg_key"], params["option_type"]) == (55.0, 47.5, "CE", "CE")
+    assert (params["underlying"], params["spot_price"]) == ("NIFTY 50", 23460.5)          # the entry order's own
+
+
+def test_an_investment_nobody_has_is_left_out_of_the_order_params_rather_than_as_none():
+    """ check_open_orders does not carry the order's investment, and the order service's ctx has none: place_vt_order would write a None as "None". """
+    params = rebuild_like_the_order_service(ORDER_SERVICE_OPEN_ORDER)
+    assert params["t1_price"] == 55.0
+    assert "investment" not in params
+
+
 def test_rebuild_legs_prefers_explicit_leg_key_over_option_type():
     ctx = _base_ctx(FakeState(), mode="vt")
     # two CE legs (e.g. a ratio spread) - option_type alone would collide
