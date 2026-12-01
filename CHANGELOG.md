@@ -11,7 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
-## [0.7.10] - not yet released
+## [0.7.10] - 2026-12-01
 
 ### Added
 - A framework run can price its legs its own way: when `ctx["read_leg_candle"]` is set, `monitor_open_position` takes each leg's
