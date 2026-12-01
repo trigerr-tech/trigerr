@@ -11,6 +11,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [0.7.11] - 2026-12-01
+
+### Fixed
+- A leg rebuilt from open orders no longer needs the caller's ctx to hold `symbol` and `investment`. 0.7.10 read both when it gave
+  the leg its order params on a restart rebuild, and the order service's ctx holds neither, so every manual exit there raised
+  `KeyError: 'symbol'`. Both are now read from the order when the ctx lacks them, and a value nobody has is left out (the order
+  store would write a None as the text "None"). Use 0.7.11 instead of 0.7.10.
+
+---
+
 ## [0.7.10] - 2026-12-01
 
 ### Added
