@@ -885,6 +885,9 @@ def monitor_open_position(ctx):
 # Restart recovery
 # ---------------------------------------------------------------------------
 
+NUMBER_FIELDS = ("trailing_sl", "sl_price", "t1_price", "t2_price", "t3_price", "liquidation_price", "strike_price")
+
+
 def rebuild_legs_from_open_orders(ctx, open_orders):
     """ Reconstructs ctx["legs"] from a previous run's open orders, keyed by
     the explicit "leg_key" persisted on each order document — not inferred
@@ -898,6 +901,9 @@ def rebuild_legs_from_open_orders(ctx, open_orders):
     plugin = ctx.get("plugin")
     on_restart = getattr(plugin, "on_restart", None)
     for tradingsymbol, order in open_orders.items():
+        # place_vt_order writes every value that is not a number as text, so a field the entry did not have comes back as "None": a truthy
+        # string that a price comparison then chokes on. A leg rebuilt from the orders has None for it, as the leg that entered did.
+        order = {key: (None if value in ("None", "") and key in NUMBER_FIELDS else value) for key, value in order.items()}
         leg_key = order.get("leg_key") or order.get("option_type") or tradingsymbol
         sl_price = order.get("trailing_sl") if ctx["mode"] == "vt" else order.get("sl_price", order.get("trailing_sl"))
         leg = {
@@ -917,6 +923,9 @@ def rebuild_legs_from_open_orders(ctx, open_orders):
             "group_id": order.get("group_id"),
             "order_params": {k: order[k] for k in ("underlying", "spot_price", "investment") if k in order},
         }
+        # The exit orders of a leg taken up again carry the leg's levels and contract, as those of the run that entered it did; the three the
+        # entry order itself holds (underlying, spot price, investment) are the entry's own.
+        leg["order_params"] = {**build_leg_order_params(ctx, leg), **leg["order_params"]}
         ctx["legs"][leg_key] = leg
         if on_restart:
             on_restart(ctx, leg, order)

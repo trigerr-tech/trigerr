@@ -708,6 +708,37 @@ def test_rebuild_legs_from_real_order_documents_keeps_data_key_group_id_leg_key(
     assert leg["group_id"] == "r1:2026-01-01:1"
 
 
+def test_rebuild_legs_reads_a_field_the_order_store_wrote_as_text_back_as_empty():
+    """ place_vt_order writes everything that is not a number as text, so a price the entry did not have is the string "None". A rebuilt leg
+    must not carry it: "None" is truthy, and the first exit check after a restart compared a price with it and raised. """
+    from trigerr.orders.orders_utils import check_open_orders
+    ctx = _base_ctx(FakeState(), mode="vt")
+    orders_list = [{
+        "symbol": "NIFTY_23450_CE_2026-01-01", "trade_action": "ENTRY", "leg_key": "CE", "option_type": "CE", "position_type": "LONG",
+        "data_key": "UPSTOX:XNSE:NIFTY_23450_CE_2026-01-01", "venue": "XNSE", "group_id": "r1:2026-01-01:1", "quantity": 25, "quantity_left": 25,
+        "trigger_price": 50, "order_timestamp": "2026-01-01 09:20:00", "lot_size": 75, "liquidation_price": "None", "sl_price": "None",
+        "trailing_sl": "", "t1_price": 55.0, "strike_price": "None",
+    }]
+    ec.rebuild_legs_from_open_orders(ctx, check_open_orders(orders_list))
+    leg = ctx["legs"]["CE"]
+    assert (leg["liquidation_price"], leg["sl_price"], leg["trailing_sl"], leg["strike_price"]) == (None, None, None, None)
+    assert leg["t1_price"] == 55.0                                # a number is left alone
+
+
+def test_a_rebuilt_leg_exits_with_the_same_contract_and_levels_in_its_order_params_as_the_run_that_entered_it():
+    from trigerr.orders.orders_utils import check_open_orders
+    ctx = _base_ctx(FakeState(), mode="vt")
+    orders_list = [{
+        "symbol": "NIFTY_23450_CE_2026-01-01", "trade_action": "ENTRY", "leg_key": "CE", "option_type": "CE", "strike_price": 23450,
+        "position_type": "LONG", "data_key": "UPSTOX:XNSE:NIFTY_23450_CE_2026-01-01", "venue": "XNSE", "group_id": "r1:2026-01-01:1", "quantity": 25,
+        "quantity_left": 25, "trigger_price": 50.0, "order_timestamp": "2026-01-01 09:20:00", "lot_size": 75, "t1_price": 55.0, "sl_price": 47.5,
+        "trailing_sl": 47.5, "underlying": "NIFTY 50", "spot_price": 23460.5, "investment": 100000}]
+    ec.rebuild_legs_from_open_orders(ctx, check_open_orders(orders_list))
+    params = ctx["legs"]["CE"]["order_params"]
+    assert (params["option_type"], params["strike_price"], params["t1_price"], params["sl_price"], params["leg_key"]) == ("CE", 23450, 55.0, 47.5, "CE")
+    assert (params["underlying"], params["spot_price"], params["investment"]) == ("NIFTY 50", 23460.5, 100000)       # the entry order's own, not today's
+
+
 def test_rebuild_legs_prefers_explicit_leg_key_over_option_type():
     ctx = _base_ctx(FakeState(), mode="vt")
     # two CE legs (e.g. a ratio spread) - option_type alone would collide
