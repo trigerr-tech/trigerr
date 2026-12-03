@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+---
+
+## [0.7.12] - 2026-12-03
+
 ### Fixed
 - `convert_leg_orders_to_trade` and `apply_compounding_to_investment` read only the latest position's orders (the ones that share
   the last order's `group_id`). A request that trades a call on one signal and a put on the next (`position_side` BOTH) had both
