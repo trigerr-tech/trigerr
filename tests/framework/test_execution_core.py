@@ -1,6 +1,8 @@
 import datetime
 import types
 
+import pytest
+
 import trigerr.framework.execution_core as ec
 
 
@@ -571,6 +573,90 @@ def test_convert_leg_orders_to_trade_record_manual_records_anyway(monkeypatch):
     ctx = _base_ctx(state, mode="vt")
     ec.convert_leg_orders_to_trade(ctx, record_manual=True)
     assert len(state.saved_vt_trades) == 1
+
+
+# A request that takes a call on one signal and a put on the next (position_side BOTH) has CE orders and PE orders in the same day's list,
+# one position after the other. Only the position that just closed is a trade to record: the other side's last trade was recorded when it closed.
+
+DAY = "r1:2026-01-01:"
+
+
+def order_of(leg_key, action, group, price=100):
+    """ One order of a position: what the order sinks above store, with the leg's own symbol so a trade can say whose it is. """
+    return {"symbol": f"SYM_{leg_key}", "leg_key": leg_key, "trade_action": action, "group_id": group, "trigger_price": price,
+            "exit_type": "T1" if action == "EXIT" else None}
+
+
+def tag_trades_with_their_symbol(monkeypatch):
+    """ A trade that carries the symbol of the last order it was made from, and a net pnl of the order's price, so a test can tell whose it is. """
+    def trades_from(orders_list, **kwargs):
+        if not any(o.get("trade_action") == "EXIT" for o in orders_list):
+            return []
+        return [{"symbol": orders_list[-1]["symbol"], "pnl": orders_list[-1]["trigger_price"], "net_pnl": orders_list[-1]["trigger_price"]}]
+    monkeypatch.setattr(ec, "convert_to_trades", trades_from)
+
+
+def saved_symbols(state):
+    return [saved["trade_dict"]["symbol"] for saved in state.saved_vt_trades]
+
+
+def test_a_put_trade_after_a_call_trade_saves_only_the_put_trade(monkeypatch):
+    state = FakeState()
+    _patch_order_sinks(monkeypatch, state)
+    tag_trades_with_their_symbol(monkeypatch)
+    ctx = _base_ctx(state, mode="vt")
+    state.orders = [order_of("CE", "ENTRY", DAY + "1"), order_of("CE", "EXIT", DAY + "1", price=90),
+                    order_of("PE", "ENTRY", DAY + "2"), order_of("PE", "EXIT", DAY + "2", price=70)]
+    ec.convert_leg_orders_to_trade(ctx)
+    assert saved_symbols(state) == ["SYM_PE"]
+    assert state.saved_vt_trades[0]["trade_dict"]["combined_pnl"] == 70        # its own, not the call trade's 90 added
+
+
+def test_each_close_of_a_day_of_flipping_sides_saves_exactly_one_trade(monkeypatch):
+    state = FakeState()
+    _patch_order_sinks(monkeypatch, state)
+    tag_trades_with_their_symbol(monkeypatch)
+    ctx = _base_ctx(state, mode="vt")
+    for number, leg_key in enumerate(["CE", "PE", "CE", "PE", "CE"], start=1):
+        state.orders += [order_of(leg_key, "ENTRY", DAY + str(number)), order_of(leg_key, "EXIT", DAY + str(number))]
+        ec.convert_leg_orders_to_trade(ctx)
+    assert saved_symbols(state) == ["SYM_CE", "SYM_PE", "SYM_CE", "SYM_PE", "SYM_CE"]       # five positions, five trades, none twice
+
+
+def test_two_legs_of_one_position_are_still_saved_together_when_both_are_flat(monkeypatch):
+    state = FakeState()
+    _patch_order_sinks(monkeypatch, state)
+    tag_trades_with_their_symbol(monkeypatch)
+    ctx = _base_ctx(state, mode="vt")
+    state.orders = [order_of("CE", "ENTRY", DAY + "1"), order_of("PE", "ENTRY", DAY + "1"),
+                    order_of("CE", "EXIT", DAY + "1", price=90), order_of("PE", "EXIT", DAY + "1", price=70)]
+    ec.convert_leg_orders_to_trade(ctx)
+    assert sorted(saved_symbols(state)) == ["SYM_CE", "SYM_PE"]
+    assert {saved["trade_dict"]["combined_pnl"] for saved in state.saved_vt_trades} == {160}
+
+
+@pytest.mark.parametrize("group", [None, "None"])
+def test_orders_without_a_group_are_taken_all_together_as_before(monkeypatch, group):
+    """ A group id that was never set (Redis keeps it as the text "None") says nothing about which position an order belongs to. """
+    state = FakeState()
+    _patch_order_sinks(monkeypatch, state)
+    tag_trades_with_their_symbol(monkeypatch)
+    ctx = _base_ctx(state, mode="vt")
+    state.orders = [order_of("CE", "ENTRY", group), order_of("CE", "EXIT", group), order_of("PE", "ENTRY", group), order_of("PE", "EXIT", group)]
+    ec.convert_leg_orders_to_trade(ctx)
+    assert sorted(saved_symbols(state)) == ["SYM_CE", "SYM_PE"]
+
+
+def test_compounding_after_a_put_trade_reads_only_the_put_trade(monkeypatch):
+    state = FakeState()
+    _patch_order_sinks(monkeypatch, state)
+    tag_trades_with_their_symbol(monkeypatch)
+    ctx = _base_ctx(state, mode="vt")
+    ctx["parameters"].update(apply_compounding=True, compounding_factor=1, max_investment=1000000, initial_investment=100000, reinvest_cutoff=1000)
+    state.orders = [order_of("CE", "ENTRY", DAY + "1"), order_of("CE", "EXIT", DAY + "1", price=90),
+                    order_of("PE", "ENTRY", DAY + "2"), order_of("PE", "EXIT", DAY + "2", price=70)]
+    ec.apply_compounding_to_investment(ctx)
+    assert ctx["investment"] == 100070                                          # 70 of the put trade, not 160 of both
 
 
 # ---------------------------------------------------------------------------

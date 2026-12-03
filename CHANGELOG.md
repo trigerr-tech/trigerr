@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- `convert_leg_orders_to_trade` and `apply_compounding_to_investment` read only the latest position's orders (the ones that share
+  the last order's `group_id`). A request that trades a call on one signal and a put on the next (`position_side` BOTH) had both
+  `leg_key`s in the day's order list, so every close saved the other side's last trade a second time, with a `combined_pnl` of two
+  unrelated positions: 5 real trades became 9 `vt_trades` rows and the totals built from them were wrong. Orders with no
+  `group_id` are taken all together, as before. Rows already saved are not corrected by this.
+
 ---
 
 ## [0.7.11] - 2026-12-01

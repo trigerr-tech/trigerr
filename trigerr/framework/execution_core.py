@@ -516,7 +516,16 @@ def _split_leg_trades(ctx, orders_list):
     strat_strdl_eios's convert_straddle_trades). A single-leg strategy's
     orders all share one leg_key (or none), so every order already forms one
     group — lossless generalization, not new behavior for it. Returns
-    {leg_key: trade_dict} once EVERY leg has a completed trade, else None. """
+    {leg_key: trade_dict} once EVERY leg has a completed trade, else None.
+
+    Only the latest position's orders are split: those that share the group_id of the last order (one group_id per entry,
+    every leg of a position carries it). A request that trades a call on one signal and a put on the next has both
+    leg_keys in the day's list, and without this the put trade closing would save the call trade a second time and stamp
+    both with a combined pnl of two unrelated positions. Orders with no group_id (None, or the text "None" that Redis
+    keeps) say nothing about their position and are all taken, as before. """
+    group_id = orders_list[-1].get("group_id") if orders_list else None
+    if isinstance(group_id, str) and group_id != "None":
+        orders_list = [o for o in orders_list if o.get("group_id") == group_id]
     leg_trades = {}
     for leg_key in {o.get("leg_key") for o in orders_list}:
         leg_orders = [o for o in orders_list if o.get("leg_key") == leg_key]
